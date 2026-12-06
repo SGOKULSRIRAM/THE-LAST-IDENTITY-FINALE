@@ -11,6 +11,8 @@ account keys in this repository.
   production mode
 - Google sign-in: enabled
 - Authorized OAuth domain: `sgokulsriram.github.io`
+- Google sign-in uses a popup because redirect sign-in may fail on GitHub Pages
+  in browsers that block cross-site storage. Allow popups for the site.
 - First application administrator: the verified Google account configured in
   `app.js` as `BOOTSTRAP_ADMIN_EMAIL`
 

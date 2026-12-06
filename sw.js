@@ -1,9 +1,9 @@
-const C = "tli-v18",
+const C = "tli-v19",
   F = [
     "./",
     "index.html",
     "style.css?v=15",
-    "app.js?v=18",
+    "app.js?v=19",
     "manifest.json",
     "icon.svg",
   ];

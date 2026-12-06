@@ -334,10 +334,13 @@ async function loginWithGoogle() {
     return;
   }
   try {
-    await fbAuth.signInWithRedirect(new firebase.auth.GoogleAuthProvider());
+    await fbAuth.signInWithPopup(new firebase.auth.GoogleAuthProvider());
   } catch (error) {
     console.error("Google sign-in failed", error);
-    $("#er").textContent = `Google sign-in failed: ${error.message}`;
+    $("#er").textContent =
+      error.code === "auth/popup-blocked"
+        ? "Your browser blocked the Google sign-in popup. Allow popups for this site and try again."
+        : `Google sign-in failed: ${error.message}`;
   }
 }
 async function logout() {
