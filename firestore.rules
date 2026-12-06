@@ -1,0 +1,85 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function bootstrapAdmin() {
+      return signedIn()
+        && request.auth.token.email == 'singavarapugokul08@gmail.com'
+        && request.auth.token.email_verified == true;
+    }
+
+    function staffPath(uid) {
+      return /databases/$(database)/documents/staff/$(uid);
+    }
+
+    function activeStaff() {
+      return bootstrapAdmin()
+        || (signedIn()
+          && exists(staffPath(request.auth.uid))
+          && get(staffPath(request.auth.uid)).data.active == true);
+    }
+
+    function staffAdmin() {
+      return bootstrapAdmin()
+        || (signedIn()
+          && exists(staffPath(request.auth.uid))
+          && get(staffPath(request.auth.uid)).data.active == true
+          && get(staffPath(request.auth.uid)).data.role == 'admin');
+    }
+
+    function staffRecordIsValid() {
+      return request.resource.data.keys().hasOnly([
+          'email', 'name', 'role', 'active', 'createdAt'
+        ])
+        && request.resource.data.keys().hasAll([
+          'email', 'name', 'role', 'active'
+        ])
+        && request.resource.data.email is string
+        && request.resource.data.name is string
+        && request.resource.data.role in ['officer', 'reviewer', 'admin']
+        && request.resource.data.active is bool;
+    }
+
+    match /staff/{uid} {
+      allow get: if staffAdmin() || (signedIn() && request.auth.uid == uid);
+      allow list: if staffAdmin();
+      allow create: if staffRecordIsValid()
+        && (staffAdmin()
+          || (bootstrapAdmin()
+            && request.auth.uid == uid
+            && request.resource.data.role == 'admin'
+            && request.resource.data.active == true
+            && request.resource.data.email == request.auth.token.email));
+      allow update: if staffAdmin() && staffRecordIsValid();
+      allow delete: if staffAdmin() && request.auth.uid != uid;
+    }
+
+    match /appData/{documentId} {
+      allow read: if documentId == 'current' && activeStaff();
+      allow create: if documentId == 'current'
+        && staffAdmin()
+        && request.resource.data.keys().hasOnly(['data', 'updatedAt']);
+      allow update: if documentId == 'current'
+        && activeStaff()
+        && request.resource.data.keys().hasOnly(['data', 'updatedAt'])
+        && (
+          (get(staffPath(request.auth.uid)).data.role == 'officer'
+            && request.resource.data.data.diff(resource.data.data).affectedKeys()
+              .hasOnly(['missing', 'unid', 'leads', 'family', 'logs']))
+          || (get(staffPath(request.auth.uid)).data.role == 'reviewer'
+            && request.resource.data.data.diff(resource.data.data).affectedKeys()
+              .hasOnly(['unid', 'leads', 'logs', 'verifications']))
+          || (get(staffPath(request.auth.uid)).data.role == 'admin'
+            && request.resource.data.data.diff(resource.data.data).affectedKeys()
+              .hasOnly(['users', 'logs']))
+          || (bootstrapAdmin()
+            && request.resource.data.data.diff(resource.data.data).affectedKeys()
+              .hasOnly(['users', 'logs']))
+        );
+      allow delete: if false;
+    }
+  }
+}

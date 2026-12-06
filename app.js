@@ -1,6 +1,28 @@
 "use strict";
 const $ = (s) => document.querySelector(s),
   K = "tli_db_v1";
+const FIREBASE_CONFIG = {
+  apiKey: "AIzaSyCsWGZktLVfvwopFE9-lzVT8r00RkZiaAg",
+  authDomain: "the-last-identity-demo.firebaseapp.com",
+  projectId: "the-last-identity-demo",
+  storageBucket: "the-last-identity-demo.firebasestorage.app",
+  messagingSenderId: "788579673830",
+  appId: "1:788579673830:web:c4c9a445bb4733da39bd27",
+};
+const BOOTSTRAP_ADMIN_EMAIL = "singavarapugokul08@gmail.com";
+let fbAuth = null,
+  fbStore = null,
+  cloudMode = false,
+  cloudStaff = [];
+try {
+  if (typeof firebase !== "undefined") {
+    firebase.initializeApp(FIREBASE_CONFIG);
+    fbAuth = firebase.auth();
+    fbStore = firebase.firestore();
+  }
+} catch (error) {
+  console.error("Firebase initialization failed", error);
+}
 const e = (s) =>
   String(s ?? "").replace(
     /[&<>"']/g,
@@ -98,10 +120,6 @@ function seed() {
         docs: "DOC-REF-11",
         fingerprintRef: "",
         irisRef: "",
-        verificationStatus: "Not Requested",
-        institutionalRef: "",
-        verificationNotes: "",
-        verificationOfficer: "",
         status: "Under Investigation",
         hist: H("Under Investigation"),
       },
@@ -116,10 +134,6 @@ function seed() {
         docs: "",
         fingerprintRef: "",
         irisRef: "",
-        verificationStatus: "Not Requested",
-        institutionalRef: "",
-        verificationNotes: "",
-        verificationOfficer: "",
         status: "Newly Registered",
         hist: H("Newly Registered"),
       },
@@ -134,15 +148,12 @@ function seed() {
         docs: "",
         fingerprintRef: "",
         irisRef: "",
-        verificationStatus: "Not Requested",
-        institutionalRef: "",
-        verificationNotes: "",
-        verificationOfficer: "",
         status: "Officially Confirmed",
         hist: H("Officially Confirmed"),
       },
     ],
     leads: [],
+    verifications: {},
     family: [
       {
         ref: "MP-1003",
@@ -162,11 +173,40 @@ try {
   db = JSON.parse(localStorage.getItem(K));
 } catch {}
 db = db || seed();
+if (!db.verifications) db.verifications = {};
+for (const record of db.unid || []) {
+  if (!db.verifications[record.ref]) {
+    db.verifications[record.ref] = {
+      verificationStatus: record.verificationStatus || "Not Requested",
+      institutionalRef: record.institutionalRef || "",
+      verificationNotes: record.verificationNotes || "",
+      verificationOfficer: record.verificationOfficer || "",
+    };
+  }
+  delete record.verificationStatus;
+  delete record.institutionalRef;
+  delete record.verificationNotes;
+  delete record.verificationOfficer;
+}
 let me = null;
 try {
   me = JSON.parse(sessionStorage.getItem("tli_me"));
 } catch {}
 const save = () => {
+  if (cloudMode && fbStore) {
+    return fbStore
+      .collection("appData")
+      .doc("current")
+      .set({
+        data: db,
+        updatedAt: firebase.firestore.FieldValue.serverTimestamp(),
+      })
+      .catch((error) => {
+        console.error("Cloud save failed", error);
+        toast("Cloud save failed. Your changes may not be shared.");
+      });
+    return;
+  }
   try {
     localStorage.setItem(K, JSON.stringify(db));
   } catch {
@@ -176,7 +216,7 @@ const save = () => {
 const log = (a) => {
   db.logs.unshift({ t: now(), u: me ? me.name : "system", a });
   db.logs = db.logs.slice(0, 200);
-  save();
+  return save();
 };
 const toast = (m) => {
   const t = $("#ts");
@@ -232,10 +272,6 @@ const CFG = {
       ["docs", "Reference documents"],
       ["fingerprintRef", "Fingerprint evidence/reference number"],
       ["irisRef", "Iris evidence/reference number"],
-      ["verificationStatus", "Official verification status", ["Not Requested", "Pending Institutional Check", "Matched by Authorized Agency", "Not Matched", "Inconclusive", "Officially Confirmed"]],
-      ["institutionalRef", "Government agency reference"],
-      ["verificationNotes", "Authorized verification notes"],
-      ["verificationOfficer", "Responsible authorised officer"],
       ["status", "Case status", ST],
     ],
   },
@@ -291,11 +327,28 @@ function login() {
   log("Login: " + u.name);
   boot();
 }
-function logout() {
-  log("Logout: " + me.name);
+async function loginWithGoogle() {
+  if (!fbAuth) {
+    $("#er").textContent =
+      "Firebase could not initialize. Check your internet connection and reload.";
+    return;
+  }
+  try {
+    await fbAuth.signInWithRedirect(new firebase.auth.GoogleAuthProvider());
+  } catch (error) {
+    console.error("Google sign-in failed", error);
+    $("#er").textContent = `Google sign-in failed: ${error.message}`;
+  }
+}
+async function logout() {
+  if (me) await log("Logout: " + me.name);
+  const wasCloud = Boolean(fbAuth && fbAuth.currentUser);
   me = null;
+  cloudMode = false;
+  cloudStaff = [];
   sessionStorage.removeItem("tli_me");
   location.hash = "";
+  if (wasCloud && fbAuth) await fbAuth.signOut();
   boot();
 }
 
@@ -303,12 +356,15 @@ function boot() {
   if (!me) {
     $("#app").innerHTML =
       `<div class="login"><div class="lb"><img src="icon.svg" alt=""><h1>THE LAST IDENTITY</h1><p>Every Identity Matters. Every Family Deserves to Know.</p>
+ <p>Sign in with an authorized Google account to use cloud-saved records.</p><button class="btn" onclick="loginWithGoogle()">Sign in with Google</button>
+ <p class="er" id="er"></p><hr>
+ <p>Or use the local-only demo account. Demo changes stay in this browser.</p>
  <label>Account<select id="lu">${db.users
    .filter((u) => u.active)
    .map((u) => `<option value="${u.ref}">${e(u.name)} (${u.role})</option>`)
    .join("")}</select></label>
  <label>Demo password<input id="lp" type="password" value="demo123" autocomplete="off"></label>
- <p class="er" id="er"></p><button class="btn" onclick="login()">Log in</button>
+ <button class="btn2" onclick="login()">Open local demo</button>
  <p>Demonstration login only. Not production authentication. Fictional data only.</p></div></div><div class="mo" id="mo"></div>`;
     return;
   }
@@ -485,7 +541,7 @@ function det(k, ref) {
   modal(
     `<h2>${e(ref)}</h2><dl>${c
       .f()
-      .map(([n, l]) => `<dt>${l}</dt><dd>${e(r[n]) || "—"}</dd>`)
+      .map(([n, l]) => `<dt>${l}</dt><dd>${e(k == "unid" && n in verificationFor(ref) ? verificationFor(ref)[n] : r[n]) || "—"}</dd>`)
       .join(
         "",
       )}</dl>${r.hist ? `<h3 style="margin-top:14px">Case history</h3><ul class="tl">${r.hist.map((h) => `<li><b>${e(h.s)}</b><span>${e(h.t)}</span></li>`).join("")}</ul>` : ""}<div class="ac"><button class="btn2" onclick="closeM()">Close</button></div>`,
@@ -621,10 +677,18 @@ function decide(id, s) {
   toast("Decision recorded");
 }
 const sim = (l) => `${l.score}%<span class="sim">SIMULATED</span>`;
+const verificationFor = (ref) =>
+  db.verifications[ref] || {
+    verificationStatus: "Not Requested",
+    institutionalRef: "",
+    verificationNotes: "",
+    verificationOfficer: "",
+  };
 
 function openVerification(ref) {
   const r = db.unid.find((x) => x.ref == ref);
   if (!r) return;
+  const v = verificationFor(ref);
   const statuses = [
     "Not Requested",
     "Pending Institutional Check",
@@ -638,10 +702,10 @@ function openVerification(ref) {
  <div class="fg">
   <label>Fingerprint evidence/reference number<input id="vf_fingerprint" value="${e(r.fingerprintRef)}" placeholder="External chain-of-custody reference"></label>
   <label>Iris evidence/reference number<input id="vf_iris" value="${e(r.irisRef)}" placeholder="External laboratory reference"></label>
-  <label>Verification status<select id="vf_status">${statuses.map((s) => `<option ${s == r.verificationStatus ? "selected" : ""}>${e(s)}</option>`).join("")}</select></label>
-  <label>Government agency reference<input id="vf_institutional" value="${e(r.institutionalRef)}" placeholder="Agency/case reference only"></label>
-  <label>Authorized officer<input id="vf_officer" value="${e(r.verificationOfficer)}"></label>
-  <label>Verification notes<textarea id="vf_notes">${e(r.verificationNotes)}</textarea></label>
+  <label>Verification status<select id="vf_status">${statuses.map((s) => `<option ${s == v.verificationStatus ? "selected" : ""}>${e(s)}</option>`).join("")}</select></label>
+  <label>Government agency reference<input id="vf_institutional" value="${e(v.institutionalRef)}" placeholder="Agency/case reference only"></label>
+  <label>Authorized officer<input id="vf_officer" value="${e(v.verificationOfficer)}"></label>
+  <label>Verification notes<textarea id="vf_notes">${e(v.verificationNotes)}</textarea></label>
  </div>
  <p class="er" id="er"></p><div class="ac"><button class="btn2" onclick="closeM()">Cancel</button><button class="btn" onclick="saveVerification('${ref}')">Save verification record</button></div>`);
 }
@@ -655,6 +719,9 @@ function saveVerification(ref) {
   const institutionalRef = $("#vf_institutional").value.trim();
   const verificationOfficer = $("#vf_officer").value.trim();
   const verificationNotes = $("#vf_notes").value.trim();
+  if (me.role != "reviewer")
+    return ($("#er").textContent =
+      "Only a forensic reviewer may save official verification details.");
 
   for (const value of [fingerprintRef, irisRef, institutionalRef]) {
     if (/^\d{12}$/.test(value.replace(/\s/g, "")) ||
@@ -667,23 +734,18 @@ function saveVerification(ref) {
       (!institutionalRef || !verificationOfficer))
     return ($("#er").textContent =
       "Agency reference and responsible officer are required for verification.");
-  if (me.role == "reviewer" && verificationStatus == "Officially Confirmed") {
+  if (verificationStatus == "Officially Confirmed") {
     r.status = "Officially Confirmed";
     r.hist.push(stamp(r.status));
-  } else if (verificationStatus == "Officially Confirmed" &&
-             me.role != "reviewer") {
-    return ($("#er").textContent =
-      "Only a forensic reviewer or authorized administrator may record official confirmation.");
   }
 
-  Object.assign(r, {
-    fingerprintRef,
-    irisRef,
+  Object.assign(r, { fingerprintRef, irisRef });
+  db.verifications[ref] = {
     verificationStatus,
     institutionalRef,
     verificationNotes,
     verificationOfficer,
-  });
+  };
   log(`Official verification record updated for ${ref}: ${verificationStatus}`);
   save();
   closeM();
@@ -711,6 +773,69 @@ function toggleU(ref) {
   save();
   route();
 }
+function formStaff() {
+  modal(`<h2>Authorize a Google account</h2><p>First have the person sign in once, then copy their UID from Firebase Authentication → Users.</p>
+ <div class="fg"><label>Firebase Authentication UID<input id="sf_uid" required></label>
+ <label>Google email<input id="sf_email" type="email" required></label>
+ <label>Display name<input id="sf_name" required></label>
+ <label>Application role<select id="sf_role"><option>officer</option><option>reviewer</option><option>admin</option></select></label></div>
+ <p class="er" id="er"></p><div class="ac"><button class="btn2" onclick="closeM()">Cancel</button><button class="btn" onclick="saveStaff()">Authorize account</button></div>`);
+}
+async function saveStaff() {
+  const uid = $("#sf_uid").value.trim();
+  const email = $("#sf_email").value.trim().toLowerCase();
+  const name = $("#sf_name").value.trim();
+  const role = $("#sf_role").value;
+  if (!uid || !email || !name)
+    return ($("#er").textContent = "UID, email, and display name are required.");
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))
+    return ($("#er").textContent = "Enter a valid email address.");
+  if (cloudStaff.some((staff) => staff.uid === uid))
+    return ($("#er").textContent = "This Firebase UID is already authorized.");
+  try {
+    const staff = { uid, email, name, role, active: true };
+    await fbStore.collection("staff").doc(uid).set({
+      email,
+      name,
+      role,
+      active: true,
+      createdAt: firebase.firestore.FieldValue.serverTimestamp(),
+    });
+    cloudStaff.push(staff);
+    closeM();
+    route();
+    toast("Staff account authorized");
+  } catch (error) {
+    console.error("Staff authorization failed", error);
+    $("#er").textContent = `Could not authorize account: ${error.message}`;
+  }
+}
+async function updateStaff(uid, role) {
+  try {
+    await fbStore.collection("staff").doc(uid).update({ role });
+    const staff = cloudStaff.find((item) => item.uid === uid);
+    if (staff) staff.role = role;
+    route();
+    toast("Staff role updated");
+  } catch (error) {
+    console.error("Staff role update failed", error);
+    toast(`Could not update role: ${error.message}`);
+  }
+}
+async function toggleStaff(uid) {
+  if (uid === me.ref) return toast("You cannot deactivate your own account");
+  const staff = cloudStaff.find((item) => item.uid === uid);
+  if (!staff) return;
+  try {
+    await fbStore.collection("staff").doc(uid).update({ active: !staff.active });
+    staff.active = !staff.active;
+    route();
+    toast(`Staff account ${staff.active ? "activated" : "deactivated"}`);
+  } catch (error) {
+    console.error("Staff account update failed", error);
+    toast(`Could not update account: ${error.message}`);
+  }
+}
 function resetDemo() {
   if (!confirm("Reset all demonstration data?")) return;
   db = seed();
@@ -732,7 +857,7 @@ const V = {
       ).length,
       verificationPending = db.unid.filter((r) =>
         ["Pending Institutional Check", "Inconclusive"].includes(
-          r.verificationStatus,
+          verificationFor(r.ref).verificationStatus,
         ),
       ).length,
       mx = Math.max(1, ...ST.map((s) => a.filter((x) => x.status == s).length));
@@ -797,7 +922,7 @@ const V = {
           e(r.ref),
           e(r.fingerprintRef) || "—",
           e(r.irisRef) || "—",
-          e(r.verificationStatus || "Not Requested"),
+          e(verificationFor(r.ref).verificationStatus),
         ]),
       )
     : '<p class="evidence-note">No external evidence references recorded.</p>'}
@@ -868,11 +993,13 @@ const V = {
         ["Reference", "Verification", "Agency reference", "Evidence references", "Responsible officer", ""],
         db.unid.map((r) => [
           e(r.ref),
-          e(r.verificationStatus || "Not Requested"),
-          e(r.institutionalRef) || "—",
+          e(verificationFor(r.ref).verificationStatus),
+          e(verificationFor(r.ref).institutionalRef) || "—",
           `${e(r.fingerprintRef) || "No fingerprint reference"} / ${e(r.irisRef) || "No iris reference"}`,
-          e(r.verificationOfficer) || "—",
-          `<button class="btn2 sm" onclick="openVerification('${r.ref}')">Update verification</button>`,
+          e(verificationFor(r.ref).verificationOfficer) || "—",
+          me.role == "reviewer"
+            ? `<button class="btn2 sm" onclick="openVerification('${r.ref}')">Update verification</button>`
+            : "Reviewer action",
         ]),
       )
     );
@@ -914,6 +1041,21 @@ const V = {
     );
   },
   users() {
+    if (cloudMode)
+      return (
+        `<div class="bar"><button class="btn" onclick="formStaff()">+ Authorize Google account</button></div>
+ <p class="warn">Invitees must sign in once with Google before you can authorize them. Find their UID in Firebase Authentication → Users. Only authorized accounts can read or change cloud records.</p>` +
+        tbl(
+          ["Firebase UID", "Name", "Email", "Role", "Access"],
+          cloudStaff.map((staff) => [
+            e(staff.uid),
+            e(staff.name),
+            e(staff.email),
+            `<select aria-label="Role for ${e(staff.name)}" onchange="updateStaff('${e(staff.uid)}',this.value)">${["officer", "reviewer", "admin"].map((role) => `<option ${role == staff.role ? "selected" : ""}>${role}</option>`).join("")}</select>`,
+            `<button class="btn2 sm" onclick="toggleStaff('${e(staff.uid)}')" ${staff.uid === me.ref ? "disabled" : ""}>${staff.active ? "Deactivate" : "Activate"}</button>`,
+          ]),
+        )
+      );
     return (
       `<div class="bar"><button class="btn" onclick="form('users')">+ Add user</button><button class="btn2" onclick="resetDemo()">Reset demo data</button></div>` +
       tbl(
@@ -929,7 +1071,99 @@ const V = {
   },
 };
 
-boot();
+async function activateCloudUser(user) {
+  $("#app").innerHTML =
+    `<div class="login"><div class="lb"><h1>THE LAST IDENTITY</h1><p>Checking staff authorization…</p></div></div>`;
+  try {
+    const staffRef = fbStore.collection("staff").doc(user.uid);
+    let staffSnapshot = await staffRef.get();
+    if (
+      !staffSnapshot.exists &&
+      user.email &&
+      user.email.toLowerCase() === BOOTSTRAP_ADMIN_EMAIL &&
+      user.emailVerified
+    ) {
+      await staffRef.set({
+        email: user.email,
+        name: user.displayName || user.email,
+        role: "admin",
+        active: true,
+        createdAt: firebase.firestore.FieldValue.serverTimestamp(),
+      });
+      staffSnapshot = await staffRef.get();
+    }
+    if (!staffSnapshot.exists || staffSnapshot.data().active !== true) {
+      me = null;
+      cloudMode = false;
+      $("#app").innerHTML =
+        `<div class="login"><div class="lb"><h1>THE LAST IDENTITY</h1><p>This Google account has not been authorized as staff.</p><button class="btn2" onclick="logout()">Sign out</button></div></div>`;
+      return;
+    }
+    const staff = staffSnapshot.data();
+    if (!["officer", "reviewer", "admin"].includes(staff.role))
+      throw new Error("The staff account has an invalid role.");
+    me = {
+      ref: user.uid,
+      name: staff.name || user.displayName || user.email,
+      role: staff.role,
+    };
+    sessionStorage.removeItem("tli_me");
+    cloudMode = true;
+    cloudStaff = [];
+    if (me.role === "admin") {
+      const staffSnapshotList = await fbStore.collection("staff").get();
+      cloudStaff = staffSnapshotList.docs.map((doc) => ({
+        uid: doc.id,
+        ...doc.data(),
+      }));
+    }
+    const stateRef = fbStore.collection("appData").doc("current");
+    const stateSnapshot = await stateRef.get();
+    if (stateSnapshot.exists) {
+      const state = stateSnapshot.data().data;
+      if (!state || !Array.isArray(state.missing) || !Array.isArray(state.unid))
+        throw new Error("Cloud data is not in the expected format.");
+      db = state;
+    } else {
+      if (me.role !== "admin")
+        throw new Error("The app data has not been initialized by an administrator.");
+      db = seed();
+      db.users = [];
+      await stateRef.set({
+        data: db,
+        updatedAt: firebase.firestore.FieldValue.serverTimestamp(),
+      });
+    }
+    boot();
+  } catch (error) {
+    console.error("Cloud authorization or data load failed", error);
+    me = null;
+    cloudMode = false;
+    $("#app").innerHTML =
+      `<div class="login"><div class="lb"><h1>THE LAST IDENTITY</h1><p class="er">Could not load cloud records: ${e(error.message)}</p><button class="btn2" onclick="logout()">Sign out</button></div></div>`;
+  }
+}
+
+if (fbAuth && fbStore) {
+  boot();
+  fbAuth.getRedirectResult().catch((error) => {
+    console.error("Google sign-in redirect failed", error);
+    const message = $("#er");
+    if (message) message.textContent = `Google sign-in failed: ${error.message}`;
+  });
+  fbAuth.onAuthStateChanged((user) => {
+    if (user) {
+      activateCloudUser(user);
+    } else if (cloudMode) {
+      cloudMode = false;
+      cloudStaff = [];
+      me = null;
+      boot();
+    }
+  });
+} else {
+  boot();
+}
 if ("serviceWorker" in navigator)
   addEventListener("load", () =>
     navigator.serviceWorker.register("sw.js").catch(() => {}),
